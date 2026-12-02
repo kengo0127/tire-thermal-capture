@@ -1,14 +1,15 @@
 import UIKit
 
-/// 確認用の熱画像に、カラーバー・温度範囲・最高/最低/平均・最高温度位置を描き込む。
+/// 確認用の熱画像に、測定枠・中心スポット・枠内最高温度位置・カラーバー・温度を描き込む。
+/// （FLIR 公式アプリと同様の表示）
 enum ThermalAnnotator {
     static func render(thermal: CGImage, scale: CGImage?, stats: ThermalStats?) -> CGImage? {
         let w = CGFloat(thermal.width), h = CGFloat(thermal.height)
-        let barW = max(w * 0.06, 24)      // カラーバーの幅
-        let side = barW + max(w * 0.16, 70) // 右側の帯（バー＋目盛り文字）
-        let header = max(h * 0.06, 36)    // 上部の温度表示帯
+        let fontSize = max(w * 0.035, 14)
+        let barW = max(w * 0.05, 20)
+        let side = barW + fontSize * 4.2       // 右側の帯（バー＋目盛り文字）
+        let header = fontSize * 3.4            // 上部の温度表示（2行）
         let size = CGSize(width: w + side, height: h + header)
-        let fontSize = max(header * 0.5, 14)
 
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -17,43 +18,75 @@ enum ThermalAnnotator {
             ctx.fill(CGRect(origin: .zero, size: size))
 
             // 熱画像
-            let imgRect = CGRect(x: 0, y: header, width: w, height: h)
-            UIImage(cgImage: thermal).draw(in: imgRect)
+            UIImage(cgImage: thermal).draw(in: CGRect(x: 0, y: header, width: w, height: h))
 
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold),
+            let big: [NSAttributedString.Key: Any] = [
+                .font: UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .bold),
                 .foregroundColor: UIColor.white
             ]
+            let small: [NSAttributedString.Key: Any] = [
+                .font: UIFont.monospacedDigitSystemFont(ofSize: fontSize * 0.8, weight: .regular),
+                .foregroundColor: UIColor(white: 0.85, alpha: 1)
+            ]
 
-            // 上部: 最高/最低/平均
+            // 上部: 1行目=中心・枠内、2行目=画面全体
             if let s = stats {
-                let text = String(format: "最高 %.1f℃   最低 %.1f℃   平均 %.1f℃", s.max, s.min, s.average)
-                (text as NSString).draw(at: CGPoint(x: 8, y: (header - fontSize) / 2 - 2), withAttributes: attrs)
+                var line1 = ""
+                if let sp = s.spot { line1 += String(format: "中心 %.1f℃  ", sp) }
+                if let mx = s.roiMax, let av = s.roiAvg, let mn = s.roiMin {
+                    line1 += String(format: "枠内 最高 %.1f / 平均 %.1f / 最低 %.1f℃", mx, av, mn)
+                }
+                (line1 as NSString).draw(at: CGPoint(x: 8, y: fontSize * 0.3), withAttributes: big)
+                let line2 = String(format: "画面全体 最高 %.1f / 平均 %.1f / 最低 %.1f℃", s.max, s.average, s.min)
+                (line2 as NSString).draw(at: CGPoint(x: 8, y: fontSize * 1.8), withAttributes: small)
             }
 
-            // 最高温度の位置に十字マーク
-            if let s = stats, let p = s.hotSpot {
-                let c = CGPoint(x: p.x * w, y: header + p.y * h)
-                let r = max(w * 0.025, 10)
-                let path = UIBezierPath()
-                path.move(to: CGPoint(x: c.x - r, y: c.y)); path.addLine(to: CGPoint(x: c.x + r, y: c.y))
-                path.move(to: CGPoint(x: c.x, y: c.y - r)); path.addLine(to: CGPoint(x: c.x, y: c.y + r))
-                path.lineWidth = 3
-                UIColor.black.setStroke(); path.stroke()
-                path.lineWidth = 1.5
-                UIColor.white.setStroke(); path.stroke()
-                (String(format: "%.1f℃", s.max) as NSString)
-                    .draw(at: CGPoint(x: min(c.x + r + 2, w - fontSize * 4), y: max(c.y - fontSize - 2, header)),
-                          withAttributes: attrs)
+            let cg = ctx.cgContext
+            func outlinedStroke(_ path: UIBezierPath, width: CGFloat) {
+                path.lineWidth = width + 2; UIColor.black.setStroke(); path.stroke()
+                path.lineWidth = width; UIColor.white.setStroke(); path.stroke()
+            }
+            func outlinedText(_ text: String, at p: CGPoint) {
+                var a = big; a[.strokeColor] = UIColor.black; a[.strokeWidth] = -4
+                (text as NSString).draw(at: p, withAttributes: a)
+            }
+
+            // 測定枠
+            let roiN = MeasurementROI.normalizedRect(aspect: w / h)
+            let roi = CGRect(x: roiN.minX * w, y: header + roiN.minY * h, width: roiN.width * w, height: roiN.height * h)
+            outlinedStroke(UIBezierPath(rect: roi), width: 2)
+
+            // 中心スポット（十字）と温度
+            let c = CGPoint(x: w / 2, y: header + h / 2)
+            let r = max(w * 0.03, 10)
+            let cross = UIBezierPath()
+            cross.move(to: CGPoint(x: c.x - r, y: c.y)); cross.addLine(to: CGPoint(x: c.x + r, y: c.y))
+            cross.move(to: CGPoint(x: c.x, y: c.y - r)); cross.addLine(to: CGPoint(x: c.x, y: c.y + r))
+            outlinedStroke(cross, width: 2)
+            if let sp = stats?.spot {
+                outlinedText(String(format: "%.1f℃", sp), at: CGPoint(x: c.x + r + 4, y: c.y + 2))
+            }
+
+            // 枠内の最高温度位置（赤い三角）と温度
+            if let s = stats, let p = s.roiHotSpot, let mx = s.roiMax {
+                let hp = CGPoint(x: p.x * w, y: header + p.y * h)
+                let t = max(w * 0.02, 8)
+                let tri = UIBezierPath()
+                tri.move(to: CGPoint(x: hp.x, y: hp.y))
+                tri.addLine(to: CGPoint(x: hp.x - t, y: hp.y - t * 1.6))
+                tri.addLine(to: CGPoint(x: hp.x + t, y: hp.y - t * 1.6))
+                tri.close()
+                UIColor.red.setFill(); tri.fill()
+                outlinedStroke(tri, width: 1)
+                outlinedText(String(format: "▲%.1f℃", mx),
+                             at: CGPoint(x: min(hp.x + t, w - fontSize * 5), y: max(hp.y - t * 1.6 - fontSize * 1.3, header)))
             }
 
             // 右側: カラーバー（上が高温）と上下端の温度
             let barRect = CGRect(x: w + 8, y: header + fontSize * 1.5, width: barW, height: h - fontSize * 3)
             if let scale {
                 let bar = UIImage(cgImage: scale)
-                // 横長のスケール画像なら縦向きに回転して描く
-                if scale.width > scale.height {
-                    let cg = ctx.cgContext
+                if scale.width > scale.height { // 横長なら縦向きに回転
                     cg.saveGState()
                     cg.translateBy(x: barRect.minX, y: barRect.maxY)
                     cg.rotate(by: -.pi / 2)
@@ -64,12 +97,10 @@ enum ThermalAnnotator {
                 }
             }
             if let s = stats, let lo = s.scaleMin, let hi = s.scaleMax {
-                (String(format: "%.1f", hi) as NSString)
-                    .draw(at: CGPoint(x: barRect.minX, y: header + 2), withAttributes: attrs)
-                (String(format: "%.1f", lo) as NSString)
-                    .draw(at: CGPoint(x: barRect.minX, y: barRect.maxY + 2), withAttributes: attrs)
+                (String(format: "%.1f", hi) as NSString).draw(at: CGPoint(x: barRect.minX, y: header + 2), withAttributes: small)
+                (String(format: "%.1f", lo) as NSString).draw(at: CGPoint(x: barRect.minX, y: barRect.maxY + 2), withAttributes: small)
                 (String(format: "%.1f", (hi + lo) / 2) as NSString)
-                    .draw(at: CGPoint(x: barRect.maxX + 4, y: barRect.midY - fontSize / 2), withAttributes: attrs)
+                    .draw(at: CGPoint(x: barRect.maxX + 4, y: barRect.midY - fontSize / 2), withAttributes: small)
             }
         }
         return img.cgImage

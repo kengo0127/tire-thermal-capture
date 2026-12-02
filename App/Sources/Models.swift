@@ -10,15 +10,49 @@ struct Detection {
     var topLabels: [(String, Float)] = []
 }
 
+/// 温度（℃）。画面全体の値と、中心スポット・測定枠（ROI）の値。
 struct ThermalStats {
+    // 画面全体
     let min: Double
     let max: Double
     let average: Double
-    /// 最高温度の位置（0〜1 正規化、原点左上）
-    var hotSpot: CGPoint? = nil
+    // 中心スポット
+    var spot: Double? = nil
+    // 測定枠（タイヤを合わせる中央の四角）
+    var roiMax: Double? = nil
+    var roiAvg: Double? = nil
+    var roiMin: Double? = nil
+    /// 枠内の最高温度の位置（熱画像の画素座標）
+    var roiHotSpotPx: CGPoint? = nil
+    /// 熱画像の画素サイズ
+    var imageSize: CGSize? = nil
     /// カラーバーの下端・上端の温度（℃）
     var scaleMin: Double? = nil
     var scaleMax: Double? = nil
+
+    /// 枠内最高温度の位置（0〜1 正規化）
+    var roiHotSpot: CGPoint? {
+        guard let p = roiHotSpotPx, let s = imageSize, s.width > 0, s.height > 0 else { return nil }
+        return CGPoint(x: p.x / s.width, y: p.y / s.height)
+    }
+}
+
+/// 測定枠（ROI）の定義：画面中央、熱画像の幅の 40% の正方形
+enum MeasurementROI {
+    static let widthFraction: CGFloat = 0.4
+
+    /// 熱画像の画素座標での枠
+    static func pixelRect(width w: CGFloat, height h: CGFloat) -> CGRect {
+        let side = (w * widthFraction).rounded()
+        return CGRect(x: ((w - side) / 2).rounded(), y: ((h - side) / 2).rounded(), width: side, height: side)
+    }
+
+    /// 0〜1 正規化の枠（画像の縦横比が必要）
+    static func normalizedRect(aspect wOverH: CGFloat) -> CGRect {
+        let wN = widthFraction
+        let hN = widthFraction * wOverH
+        return CGRect(x: (1 - wN) / 2, y: (1 - hN) / 2, width: wN, height: hN)
+    }
 }
 
 /// FLIR の 1 フレーム分の熱画像。onFrame コールバック中だけ有効。
@@ -36,6 +70,8 @@ struct SourceFrame {
     let thermal: ThermalSnapshot?
     /// カラーバー画像（色と温度の対応）
     var scaleImage: CGImage? = nil
+    /// 中心スポットの温度（℃、ライブ表示用）
+    var spotTemp: Double? = nil
 }
 
 protocol FrameSource: AnyObject {

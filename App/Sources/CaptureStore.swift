@@ -72,15 +72,26 @@ final class CaptureStore {
     /// 撮影ごとの記録（日時・検知信頼度・温度統計・ファイル名）
     private func appendLog(dayDir: URL, stamp: String, detection: Detection,
                            stats: ThermalStats?, files: [String]) throws {
-        let url = dayDir.appendingPathComponent("captures.csv")
+        // 列: 中心スポット・測定枠（タイヤを合わせる中央の四角）・枠内最高温度の画素座標・画面全体
+        let url = dayDir.appendingPathComponent("measurements.csv")
         func fmt(_ v: Double?) -> String { v.map { String(format: "%.2f", $0) } ?? "" }
+        func px(_ v: CGFloat?) -> String { v.map { String(Int($0.rounded())) } ?? "" }
+        let roi = stats?.imageSize.map { MeasurementROI.pixelRect(width: $0.width, height: $0.height) }
         let line = [
             stamp, detection.label, String(format: "%.3f", detection.confidence),
-            fmt(stats?.max), fmt(stats?.min), fmt(stats?.average), files.joined(separator: " ")
+            fmt(stats?.spot),
+            fmt(stats?.roiMax), fmt(stats?.roiAvg), fmt(stats?.roiMin),
+            px(stats?.roiHotSpotPx?.x), px(stats?.roiHotSpotPx?.y),
+            fmt(stats?.max), fmt(stats?.average), fmt(stats?.min),
+            px(stats?.imageSize?.width), px(stats?.imageSize?.height),
+            roi.map { "\(Int($0.minX)) \(Int($0.minY)) \(Int($0.width)) \(Int($0.height))" } ?? "",
+            files.joined(separator: " ")
         ].joined(separator: ",") + "\n"
 
         if !FileManager.default.fileExists(atPath: url.path) {
-            let header = "timestamp,label,confidence,max_c,min_c,avg_c,files\n"
+            let header = "timestamp,label,confidence,spot_c,roi_max_c,roi_avg_c,roi_min_c,"
+                + "roi_max_x,roi_max_y,frame_max_c,frame_avg_c,frame_min_c,"
+                + "image_w,image_h,roi_rect_xywh,files\n"
             try header.data(using: .utf8)!.write(to: url)
         }
         let handle = try FileHandle(forWritingTo: url)

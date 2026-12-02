@@ -8,6 +8,8 @@ final class CaptureController: ObservableObject {
     // 画面表示用
     @Published var preview: CGImage?
     @Published var thermalPreview: CGImage?
+    /// 中心スポットの温度（℃）
+    @Published var spotTemp: Double?
     @Published var detection: Detection?
     @Published var status = "待機中" {
         didSet { appendLog(status) }
@@ -145,6 +147,7 @@ final class CaptureController: ObservableObject {
         DispatchQueue.main.async {
             self.preview = frame.visual
             self.thermalPreview = frame.thermalPreview
+            self.spotTemp = frame.spotTemp
             self.detection = det
             if let saved {
                 self.captureCount += 1

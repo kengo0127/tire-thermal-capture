@@ -15,6 +15,27 @@ import UIKit
 // - withThermalImage の中は軽い処理だけ。判定はブロック外、保存時のみ同じフレームを再参照
 // - 映像が一定時間止まったら（ウォッチドッグ）切断して自動で再接続
 
+/// 中心スポットと測定枠（ROI）を熱画像に登録する（未登録なら追加）。
+/// FLIR の測定機能を使うので、値は SDK 側で補正され、放射 JPEG にも測定が記録される。
+private func ensureMeasurements(_ image: FLIRThermalImage) -> (FLIRMeasurementSpot?, FLIRMeasurementRectangle?) {
+    guard let m = image.measurements else { return (nil, nil) }
+    let w = CGFloat(image.getWidth()), h = CGFloat(image.getHeight())
+    guard w > 0, h > 0 else { return (nil, nil) }
+
+    var spot = m.getAllSpots().first
+    if spot == nil {
+        spot = try? m.addSpot(CGPoint(x: (w / 2).rounded(), y: (h / 2).rounded()))
+    }
+    var rect = m.getAllRectangles().first
+    if rect == nil {
+        rect = try? m.addRectangle(MeasurementROI.pixelRect(width: w, height: h))
+        rect?.isAverageEnabled = true
+        rect?.isHotSpotEnabled = true
+        rect?.isColdSpotEnabled = true
+    }
+    return (spot, rect)
+}
+
 /// streamer の「現在のフレーム」への参照。次の update() までは同じフレームを指す。
 private struct FlirSnapshot: ThermalSnapshot {
     let streamer: FLIRThermalStreamer
@@ -26,11 +47,17 @@ private struct FlirSnapshot: ThermalSnapshot {
             var r = ThermalStats(min: s.getMin().asCelsius().value,
                                  max: s.getMax().asCelsius().value,
                                  average: s.getAverage().asCelsius().value)
-            // 最高温度の位置（熱画像の画素座標 → 0〜1）
             let w = CGFloat(image.getWidth()), h = CGFloat(image.getHeight())
-            if w > 0, h > 0 {
-                let p = s.getHotSpot()
-                r.hotSpot = CGPoint(x: p.x / w, y: p.y / h)
+            r.imageSize = CGSize(width: w, height: h)
+
+            // 中心スポット・測定枠
+            let (spot, rect) = ensureMeasurements(image)
+            if let spot { r.spot = spot.getValue().asCelsius().value }
+            if let rect {
+                r.roiMax = rect.max.asCelsius().value
+                r.roiAvg = rect.average.asCelsius().value
+                r.roiMin = rect.min.asCelsius().value
+                r.roiHotSpotPx = rect.hotSpot
             }
             // カラーバーの温度範囲
             if let scale = image.getScale() {
@@ -243,12 +270,16 @@ final class FlirCameraSource: NSObject, FrameSource,
 
             // ブロック内は可視光画像の取り出しとパレット設定だけ（軽く）
             var photo: CGImage?
+            var spotTemp: Double?
             st.withThermalImage { image in
                 image.setTemperatureUnit(.CELSIUS)
                 // 色付け: アイアン（既定のグレーだと白黒写真のように見えるため）
                 if let iron = image.paletteManager?.iron, image.palette?.name != iron.name {
                     image.palette = iron
                 }
+                // 中心スポットの温度（ライブ表示用）
+                let (spot, _) = ensureMeasurements(image)
+                spotTemp = spot?.getValue().asCelsius().value
                 photo = image.getPhoto()?.cgImage // 熱画像とは位置合わせされていない生の可視光画像
             }
             let preview = st.getImage()?.cgImage   // パレット適用後に描画
@@ -262,7 +293,8 @@ final class FlirCameraSource: NSObject, FrameSource,
 
             // 判定・保存（保存時は FlirSnapshot が同じフレームを再度参照する）
             self.onFrame?(SourceFrame(visual: visual, thermalPreview: preview,
-                                      thermal: FlirSnapshot(streamer: st), scaleImage: scaleImage))
+                                      thermal: FlirSnapshot(streamer: st), scaleImage: scaleImage,
+                                      spotTemp: spotTemp))
         }
     }
 }

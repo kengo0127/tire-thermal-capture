@@ -73,30 +73,29 @@ struct ContentView: View {
         return String(format: "%@ タイヤ %.2f (%@)", hit ? "●" : "○", d.confidence, d.label)
     }
 
+    /// FLIR 接続中は熱画像をメイン表示（測定枠・中心スポット付き）、可視光を右上の小窓に。
+    /// iPhoneカメラ（テスト）のときは可視光をメイン表示。
     private var preview: some View {
         GeometryReader { geo in
             ZStack(alignment: .topTrailing) {
-                if let img = c.preview {
+                let main = c.thermalPreview ?? c.preview
+                let inset = c.thermalPreview != nil ? c.preview : nil
+                if let img = main {
                     let size = CGSize(width: img.width, height: img.height)
                     let fit = fitRect(size, in: geo.size)
                     Image(decorative: img, scale: 1)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                         .frame(width: geo.size.width, height: geo.size.height)
-                    if let d = c.detection, let rect = d.rect {
-                        let hit = d.confidence >= Float(c.threshold)
-                        Rectangle()
-                            .stroke(hit ? Color.green : Color.yellow, lineWidth: 3)
-                            .frame(width: rect.width * fit.width, height: rect.height * fit.height)
-                            .position(x: fit.minX + rect.midX * fit.width,
-                                      y: fit.minY + rect.midY * fit.height)
+                    if c.thermalPreview != nil {
+                        measurementOverlay(fit: fit, aspect: size.width / size.height)
                     }
                 } else {
                     Text("カメラ待機中").foregroundStyle(.white)
                         .frame(width: geo.size.width, height: geo.size.height)
                 }
-                if let t = c.thermalPreview {
-                    Image(decorative: t, scale: 1)
+                if let v = inset {
+                    Image(decorative: v, scale: 1)
                         .resizable().aspectRatio(contentMode: .fit)
                         .frame(width: geo.size.width * 0.3)
                         .border(Color.white, width: 1)
@@ -109,6 +108,31 @@ struct ContentView: View {
                         .padding(8)
                 }
             }
+        }
+    }
+
+    /// 測定枠（タイヤを合わせる中央の四角）と中心スポットの十字・温度
+    @ViewBuilder
+    private func measurementOverlay(fit: CGRect, aspect: CGFloat) -> some View {
+        let roi = MeasurementROI.normalizedRect(aspect: aspect)
+        let cx = fit.midX, cy = fit.midY
+        Rectangle()
+            .stroke(Color.white, lineWidth: 2)
+            .shadow(color: .black, radius: 1)
+            .frame(width: roi.width * fit.width, height: roi.height * fit.height)
+            .position(x: cx, y: cy)
+        Path { p in
+            p.move(to: CGPoint(x: cx - 12, y: cy)); p.addLine(to: CGPoint(x: cx + 12, y: cy))
+            p.move(to: CGPoint(x: cx, y: cy - 12)); p.addLine(to: CGPoint(x: cx, y: cy + 12))
+        }
+        .stroke(Color.white, lineWidth: 2)
+        .shadow(color: .black, radius: 1)
+        if let t = c.spotTemp {
+            Text(String(format: "%.1f℃", t))
+                .font(.headline.monospacedDigit())
+                .foregroundStyle(.white)
+                .shadow(color: .black, radius: 2)
+                .position(x: cx + 44, y: cy + 16)
         }
     }
 
