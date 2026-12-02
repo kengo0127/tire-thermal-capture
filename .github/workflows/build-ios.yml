@@ -1,0 +1,103 @@
+name: build-ios
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    env:
+      # FLIR SDK を置いた非公開リポジトリ（同じアカウント内）
+      SDK_REPO: ${{ github.repository_owner }}/flir-thermal-sdk-private
+      HAS_SDK: ${{ secrets.FLIR_SDK_TOKEN != '' }}
+      IPA_PASSWORD: ${{ secrets.IPA_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      # ---- FLIR SDK（非公開リポジトリから取得。公開リポジトリには含めない）----
+      - name: Checkout FLIR SDK (private)
+        if: env.HAS_SDK == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SDK_REPO }}
+          token: ${{ secrets.FLIR_SDK_TOKEN }}
+          path: sdk-src
+
+      - name: Install FLIR SDK frameworks
+        if: env.HAS_SDK == 'true'
+        run: |
+          # zip で置かれていれば展開
+          find sdk-src -name "*.zip" -maxdepth 3 -exec unzip -q -o {} -d sdk-src/unzipped \;
+          find sdk-src -name "*.xcframework" -prune -exec cp -R {} Vendor/ \;
+          ls Vendor
+
+      # ---- YOLOE → Core ML（キャッシュがあれば再利用）----
+      - name: Cache Core ML model
+        id: model-cache
+        uses: actions/cache@v4
+        with:
+          path: models/yoloe_tire.mlpackage
+          key: yoloe-${{ hashFiles('scripts/export_yoloe.py') }}
+
+      - uses: actions/setup-python@v5
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        with:
+          python-version: "3.11"
+
+      - name: Export YOLOE to Core ML
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        run: |
+          pip install -q ultralytics coremltools
+          python scripts/export_yoloe.py --classes tire,wheel
+
+      # ---- ビルド（署名なし。iPhone へは Windows の Sideloadly で署名・インストール）----
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          python3 scripts/gen_project.py
+          xcodegen generate --spec project.generated.yml
+
+      - name: Build
+        run: |
+          xcodebuild -project TireThermal.xcodeproj -scheme TireThermal \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build | tail -n 80
+          test "${PIPESTATUS[0]}" -eq 0
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/TireThermal.app Payload/
+          zip -qry TireThermal.ipa Payload
+          ls -lh TireThermal.ipa
+
+      # FLIR SDK を含む IPA は誰でも DL できる状態にしないため、パスワード付き 7z にする
+      - name: Encrypt IPA
+        run: |
+          if ! command -v 7z >/dev/null; then
+            if ! command -v 7zz >/dev/null; then brew install -q sevenzip; fi
+            7z() { 7zz "$@"; }
+          fi
+          if [ -z "$IPA_PASSWORD" ]; then
+            if [ "$HAS_SDK" = "true" ]; then
+              echo "::error::IPA_PASSWORD シークレットが未設定です（SDK入りIPAを暗号化できません）"; exit 1
+            fi
+            echo "IPA_PASSWORD 未設定のため、パスワードなしで出力（SDKなしビルド）"
+            7z a TireThermal.7z TireThermal.ipa
+          else
+            7z a -p"$IPA_PASSWORD" -mhe=on TireThermal.7z TireThermal.ipa
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TireThermal-ipa
+          path: TireThermal.7z
+          retention-days: 3

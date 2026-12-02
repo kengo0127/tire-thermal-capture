@@ -1,0 +1,89 @@
+import Foundation
+import UIKit
+
+struct CaptureRecord {
+    let baseName: String
+    let files: [String]
+}
+
+/// 撮影データを アプリの Documents/captures/yyyyMMdd/ に保存する。
+/// 「ファイル」アプリ →「このiPhone内」→「タイヤ熱画像」から見られる。
+/// ネット送信は一切しない。iCloud バックアップ対象からも外す。
+final class CaptureStore {
+    let root: URL
+
+    private let stampFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyyMMdd_HHmmss"
+        return f
+    }()
+
+    init() {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        root = docs.appendingPathComponent("captures", isDirectory: true)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        var url = root
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+    }
+
+    func save(frame: SourceFrame, detection: Detection, at date: Date) throws -> CaptureRecord {
+        let stamp = stampFormatter.string(from: date)
+        let dayDir = root.appendingPathComponent(String(stamp.prefix(8)), isDirectory: true)
+        try FileManager.default.createDirectory(at: dayDir, withIntermediateDirectories: true)
+
+        var files: [String] = []
+
+        // 1) RGB 画像
+        let rgbName = "\(stamp)_rgb.jpg"
+        try jpeg(frame.visual).write(to: dayDir.appendingPathComponent(rgbName))
+        files.append(rgbName)
+
+        // 2) 熱画像（放射 JPEG：温度データ入り）
+        if let thermal = frame.thermal {
+            let name = "\(stamp)_thermal.jpg"
+            try thermal.saveRadiometric(to: dayDir.appendingPathComponent(name))
+            files.append(name)
+        }
+
+        // 3) 熱画像（確認用の色付き JPG）
+        if let preview = frame.thermalPreview {
+            let name = "\(stamp)_thermal_view.jpg"
+            try jpeg(preview).write(to: dayDir.appendingPathComponent(name))
+            files.append(name)
+        }
+
+        try appendLog(dayDir: dayDir, stamp: stamp, detection: detection,
+                      stats: frame.thermal?.stats, files: files)
+        return CaptureRecord(baseName: stamp, files: files)
+    }
+
+    private func jpeg(_ image: CGImage) throws -> Data {
+        guard let data = UIImage(cgImage: image).jpegData(compressionQuality: 0.92) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        return data
+    }
+
+    /// 撮影ごとの記録（日時・検知信頼度・温度統計・ファイル名）
+    private func appendLog(dayDir: URL, stamp: String, detection: Detection,
+                           stats: ThermalStats?, files: [String]) throws {
+        let url = dayDir.appendingPathComponent("captures.csv")
+        func fmt(_ v: Double?) -> String { v.map { String(format: "%.2f", $0) } ?? "" }
+        let line = [
+            stamp, detection.label, String(format: "%.3f", detection.confidence),
+            fmt(stats?.max), fmt(stats?.min), fmt(stats?.average), files.joined(separator: " ")
+        ].joined(separator: ",") + "\n"
+
+        if !FileManager.default.fileExists(atPath: url.path) {
+            let header = "timestamp,label,confidence,max_c,min_c,avg_c,files\n"
+            try header.data(using: .utf8)!.write(to: url)
+        }
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: line.data(using: .utf8)!)
+    }
+}

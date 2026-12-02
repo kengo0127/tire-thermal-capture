@@ -1,0 +1,43 @@
+# XcodeGen 定義（CI 上で scripts/gen_project.py → xcodegen generate で .xcodeproj を生成）
+name: TireThermal
+options:
+  bundleIdPrefix: local.tirethermal
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Manual
+    TARGETED_DEVICE_FAMILY: "1"
+targets:
+  TireThermal:
+    type: application
+    platform: iOS
+    sources:
+      - path: App/Sources
+      - path: models/yoloe_tire.mlpackage
+        optional: true # Core ML モデル（CI で書き出し、ビルド時に .mlmodelc にコンパイルされる）
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: タイヤ熱画像
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSCameraUsageDescription: タイヤ検知と撮影のためにカメラを使用します。
+        # 「ファイル」アプリから撮影データを見られるようにする
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        # FLIR ONE（Lightning / External Accessory）用プロトコル ※SDK付属サンプルの Info.plist と要照合
+        UISupportedExternalAccessoryProtocols:
+          - com.flir.rosebud.config
+          - com.flir.rosebud.frame
+          - com.flir.rosebud.fileio
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.tirethermal.app
+        ENABLE_BITCODE: NO
+    # 次の行は gen_project.py が Vendor/*.xcframework（FLIR SDK）の依存に置き換える
+    dependencies: [] # SDK_DEPENDENCIES
