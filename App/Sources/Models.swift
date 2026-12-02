@@ -37,6 +37,13 @@ struct ThermalStats {
     }
 }
 
+/// カラーバー（色付け）の温度範囲を固定する。画像間で同じ色＝同じ温度になる。
+/// 範囲外は端の色で表示されるが、放射 JPEG の温度データ自体は範囲の影響を受けない。
+enum ThermalColorScale {
+    static let minC = 0.0
+    static let maxC = 80.0
+}
+
 /// 測定枠（ROI）の定義：画面中央、熱画像の幅の 40% の正方形
 enum MeasurementROI {
     static let widthFraction: CGFloat = 0.4

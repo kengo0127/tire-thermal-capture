@@ -201,7 +201,7 @@ final class FlirCameraSource: NSObject, FrameSource,
                               userInfo: [NSLocalizedDescriptionKey: "ストリームが見つかりません"])
             }
             let st = FLIRThermalStreamer(stream: s)
-            st.autoScale = true
+            st.autoScale = false // カラーバーは ThermalColorScale の固定範囲（毎フレーム設定）
             st.renderScale = true
             s.delegate = self
             stream = s
@@ -277,6 +277,10 @@ final class FlirCameraSource: NSObject, FrameSource,
                 if let iron = image.paletteManager?.iron, image.palette?.name != iron.name {
                     image.palette = iron
                 }
+                // カラーバーの範囲を固定（このあとの getImage() で、この範囲で色付けされる）
+                image.getScale()?.setRangeWithMin(
+                    FLIRThermalValue(value: ThermalColorScale.minC, andUnit: .CELSIUS),
+                    andMax: FLIRThermalValue(value: ThermalColorScale.maxC, andUnit: .CELSIUS))
                 // 中心スポットの温度（ライブ表示用）
                 let (spot, _) = ensureMeasurements(image)
                 spotTemp = spot?.getValue().asCelsius().value
