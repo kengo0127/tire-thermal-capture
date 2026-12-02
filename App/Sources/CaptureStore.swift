@@ -47,16 +47,18 @@ final class CaptureStore {
             try thermal.saveRadiometric(to: dayDir.appendingPathComponent(name))
             files.append(name)
         }
+        let stats = frame.thermal?.stats
 
-        // 3) 熱画像（確認用の色付き JPG）
+        // 3) 熱画像（確認用：色付き＋カラーバー＋温度表示）
         if let preview = frame.thermalPreview {
             let name = "\(stamp)_thermal_view.jpg"
-            try jpeg(preview).write(to: dayDir.appendingPathComponent(name))
+            let annotated = ThermalAnnotator.render(thermal: preview, scale: frame.scaleImage, stats: stats)
+            try jpeg(annotated ?? preview).write(to: dayDir.appendingPathComponent(name))
             files.append(name)
         }
 
         try appendLog(dayDir: dayDir, stamp: stamp, detection: detection,
-                      stats: frame.thermal?.stats, files: files)
+                      stats: stats, files: files)
         return CaptureRecord(baseName: stamp, files: files)
     }
 

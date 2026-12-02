@@ -23,9 +23,21 @@ private struct FlirSnapshot: ThermalSnapshot {
         var result: ThermalStats?
         streamer.withThermalImage { image in
             guard let s = image.getStatistics() else { return }
-            result = ThermalStats(min: s.getMin().asCelsius().value,
-                                  max: s.getMax().asCelsius().value,
-                                  average: s.getAverage().asCelsius().value)
+            var r = ThermalStats(min: s.getMin().asCelsius().value,
+                                 max: s.getMax().asCelsius().value,
+                                 average: s.getAverage().asCelsius().value)
+            // 最高温度の位置（熱画像の画素座標 → 0〜1）
+            let w = CGFloat(image.getWidth()), h = CGFloat(image.getHeight())
+            if w > 0, h > 0 {
+                let p = s.getHotSpot()
+                r.hotSpot = CGPoint(x: p.x / w, y: p.y / h)
+            }
+            // カラーバーの温度範囲
+            if let scale = image.getScale() {
+                r.scaleMin = scale.getRangeMin().asCelsius().value
+                r.scaleMax = scale.getRangeMax().asCelsius().value
+            }
+            result = r
         }
         return result
     }
@@ -229,13 +241,18 @@ final class FlirCameraSource: NSObject, FrameSource,
             defer { self.frameBusy.set(false) }
             do { try st.update() } catch { return }
 
-            let preview = st.getImage()?.cgImage
-            // ブロック内は可視光画像の取り出しだけ（軽く）
+            // ブロック内は可視光画像の取り出しとパレット設定だけ（軽く）
             var photo: CGImage?
             st.withThermalImage { image in
                 image.setTemperatureUnit(.CELSIUS)
+                // 色付け: アイアン（既定のグレーだと白黒写真のように見えるため）
+                if let iron = image.paletteManager?.iron, image.palette?.name != iron.name {
+                    image.palette = iron
+                }
                 photo = image.getPhoto()?.cgImage // 熱画像とは位置合わせされていない生の可視光画像
             }
+            let preview = st.getImage()?.cgImage   // パレット適用後に描画
+            let scaleImage = st.getScaleImage()?.cgImage
             if photo == nil && !self.warnedNoPhoto {
                 self.warnedNoPhoto = true
                 self.onStatus?("可視光画像が取得できないため、熱画像で判定しています")
@@ -245,7 +262,7 @@ final class FlirCameraSource: NSObject, FrameSource,
 
             // 判定・保存（保存時は FlirSnapshot が同じフレームを再度参照する）
             self.onFrame?(SourceFrame(visual: visual, thermalPreview: preview,
-                                      thermal: FlirSnapshot(streamer: st)))
+                                      thermal: FlirSnapshot(streamer: st), scaleImage: scaleImage))
         }
     }
 }

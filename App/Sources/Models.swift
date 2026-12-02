@@ -14,6 +14,11 @@ struct ThermalStats {
     let min: Double
     let max: Double
     let average: Double
+    /// 最高温度の位置（0〜1 正規化、原点左上）
+    var hotSpot: CGPoint? = nil
+    /// カラーバーの下端・上端の温度（℃）
+    var scaleMin: Double? = nil
+    var scaleMax: Double? = nil
 }
 
 /// FLIR の 1 フレーム分の熱画像。onFrame コールバック中だけ有効。
@@ -29,6 +34,8 @@ struct SourceFrame {
     /// 色付き熱画像（プレビューと確認用 JPG）
     let thermalPreview: CGImage?
     let thermal: ThermalSnapshot?
+    /// カラーバー画像（色と温度の対応）
+    var scaleImage: CGImage? = nil
 }
 
 protocol FrameSource: AnyObject {
