@@ -60,6 +60,19 @@ GitHub Actions の macOS 環境でビルドし、Windows の Sideloadly で iPho
 
 **無料 Apple ID の制約:** 7 日でアプリが起動しなくなります。その場合は Sideloadly で再インストールしてください（撮影データは残ります）。
 
+## PC で画素ごとの温度を取り出す
+
+`*_thermal.jpg`（FLIR 放射 JPEG）には、温度の元データと校正値が埋め込まれています。`tools/flir_to_csv.py` を使うと、画素ごとの温度（℃）を CSV に書き出せます。FLIR SDK は使いません。
+
+```bash
+pip install numpy pillow
+python tools/flir_to_csv.py <撮影フォルダ または *_thermal.jpg> --png
+# → *_thermal_temp.csv（画素ごとの温度）、*_thermal_temp.png（色付き確認画像）
+```
+
+- 保存される温度データは、センサー（160×120）の値を 480×640 に拡大したものです。そのため、最高・最低温度は `captures.csv`（SDK の計算値）と 1〜2℃ ずれることがあります。平均温度はほぼ一致します。
+- 放射率など温度の計算条件は、撮影時の設定（既定値）を使います。
+
 ## ライセンス
 
 - **FLIR Thermal SDK for Mobile**: Teledyne FLIR の SDK ライセンス契約に従います（このリポジトリには含めていません）。
