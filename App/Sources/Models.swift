@@ -37,6 +37,11 @@ protocol FrameSource: AnyObject {
     var onStatus: ((String) -> Void)? { get set }
     func start()
     func stop()
+    func reconnect()
+}
+
+extension FrameSource {
+    func reconnect() { stop(); start() }
 }
 
 enum SourceKind: String, CaseIterable, Identifiable {

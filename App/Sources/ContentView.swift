@@ -11,10 +11,27 @@ struct ContentView: View {
                 .background(Color.black)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
 
-            Text(c.status)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            // 動作記録（新しい順・最大6件）と処理fps
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 1) {
+                    ForEach(Array(c.log.prefix(6).enumerated()), id: \.offset) { i, line in
+                        Text(line)
+                            .font(.caption2)
+                            .foregroundStyle(i == 0 ? .primary : .secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(String(format: "%.1f fps", c.fps)).font(.caption2).monospacedDigit()
+                    if c.sourceKind == .flir {
+                        Button("FLIR 再接続") { c.reconnect() }
+                            .font(.caption)
+                            .buttonStyle(.bordered)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack {
                 Text(detectionText).monospacedDigit()

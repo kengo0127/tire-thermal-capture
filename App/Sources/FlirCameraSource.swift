@@ -9,10 +9,11 @@ import UIKit
 //       → FLIRStream 開始 → FLIRThermalStreamer.update() → withThermalImage で熱画像と可視光画像を取得
 //
 // 安定動作のための方針:
-// - フレーム処理中に届いた onImageReceived は捨てる（キューに溜めない）
-// - withThermalImage の中では軽い処理だけ。判定(Vision)はブロック外で行い、
-//   保存が必要なときだけ同じフレーム（次の update() 前）に再度 withThermalImage で保存する
-// - 接続できたら検索を止める。切断・失敗時は自動で検索をやり直す
+// - 接続処理（connQueue）とフレーム処理（renderQueue）を分ける（公式サンプルと同じ構成）
+//   → フレーム処理が SDK 内で止まっても、再接続処理は動ける
+// - フレーム処理中に届いた onImageReceived は捨てる（溜めない）
+// - withThermalImage の中は軽い処理だけ。判定はブロック外、保存時のみ同じフレームを再参照
+// - 映像が一定時間止まったら（ウォッチドッグ）切断して自動で再接続
 
 /// streamer の「現在のフレーム」への参照。次の update() までは同じフレームを指す。
 private struct FlirSnapshot: ThermalSnapshot {
@@ -46,13 +47,20 @@ final class FlirCameraSource: NSObject, FrameSource,
     var onStatus: ((String) -> Void)?
 
     private let discovery = FLIRDiscovery()
+    private let connQueue = DispatchQueue(label: "flir.conn")     // 検索・接続・切断（直列）
+    private let renderQueue = DispatchQueue(label: "flir.render") // フレーム処理（直列）
+
+    // connQueue 上でのみ触る
     private var camera: FLIRCamera?
     private var stream: FLIRStream?
-    private var streamer: FLIRThermalStreamer?
-    private let queue = DispatchQueue(label: "flir.camera")      // 接続・フレーム処理（直列）
-    private let frameBusy = Locked(false)
     private var connecting = false
     private var active = false
+    private var watchdog: DispatchSourceTimer?
+
+    // スレッド間で共有
+    private let streamerL = Locked<FLIRThermalStreamer?>(nil)
+    private let frameBusy = Locked(false)
+    private let lastFrameAt = Locked(Date.distantPast)
     private var warnedNoPhoto = false
 
     override init() {
@@ -61,40 +69,112 @@ final class FlirCameraSource: NSObject, FrameSource,
     }
 
     func start() {
-        queue.async {
+        connQueue.async {
             self.active = true
             self.startDiscovery()
+            self.startWatchdog()
         }
     }
 
     func stop() {
-        queue.async {
+        connQueue.async {
             self.active = false
+            self.watchdog?.cancel()
+            self.watchdog = nil
             self.discovery.stop()
             self.teardown()
         }
     }
 
+    /// 手動の再接続
+    func reconnect() {
+        connQueue.async {
+            self.onStatus?("手動で再接続します")
+            self.teardown()
+            self.restartDiscovery()
+        }
+    }
+
+    // MARK: - connQueue 上の処理
+
     private func startDiscovery() {
         guard active else { return }
-        onStatus?("FLIR ONE を探しています…（本体の電源を確認）")
+        onStatus?("FLIR ONE を探しています…")
         discovery.start(.lightning) // FLIR ONE Pro（有線）
     }
 
+    private func restartDiscovery() {
+        discovery.stop()
+        startDiscovery()
+    }
+
     private func teardown() {
+        streamerL.set(nil)
+        stream?.delegate = nil
         stream?.stop()
         camera?.disconnect()
         stream = nil
-        streamer = nil
         camera = nil
         connecting = false
     }
 
-    /// 切断・失敗後に少し待って検索からやり直す
     private func scheduleReconnect(after seconds: Double = 2) {
-        queue.asyncAfter(deadline: .now() + seconds) {
-            guard self.active, self.camera == nil else { return }
-            self.startDiscovery()
+        connQueue.asyncAfter(deadline: .now() + seconds) {
+            guard self.active, self.camera == nil, !self.connecting else { return }
+            self.restartDiscovery()
+        }
+    }
+
+    /// 接続中なのに映像が 3 秒以上来なければ、切断して再接続
+    private func startWatchdog() {
+        watchdog?.cancel()
+        let t = DispatchSource.makeTimerSource(queue: connQueue)
+        t.schedule(deadline: .now() + 2, repeating: 1)
+        t.setEventHandler { [weak self] in
+            guard let self, self.active, self.camera != nil, !self.connecting else { return }
+            let gap = Date().timeIntervalSince(self.lastFrameAt.get())
+            if gap > 3 {
+                self.onStatus?(String(format: "映像が %.0f 秒止まったため再接続します", gap))
+                self.teardown()
+                self.scheduleReconnect(after: 1)
+            }
+        }
+        t.resume()
+        watchdog = t
+    }
+
+    private func connect(_ identity: FLIRIdentity, name: String) {
+        guard active, !connecting, camera == nil else { return } // 二重接続を防ぐ
+        connecting = true
+        discovery.stop()
+        onStatus?("\(name) に接続中…")
+
+        let cam = FLIRCamera()
+        cam.delegate = self
+        camera = cam
+        do {
+            try cam.pair(identity, code: "")
+            _ = cam.authenticate(identity, trustedConnectionName: "TireThermal")
+            try cam.connect()
+            onStatus?("接続OK、ストリーム開始中…")
+            guard let s = cam.getStreams().first(where: { $0.isThermal }) ?? cam.getStreams().first else {
+                throw NSError(domain: "TireThermal", code: 1,
+                              userInfo: [NSLocalizedDescriptionKey: "ストリームが見つかりません"])
+            }
+            let st = FLIRThermalStreamer(stream: s)
+            st.autoScale = true
+            st.renderScale = true
+            s.delegate = self
+            stream = s
+            streamerL.set(st)
+            lastFrameAt.set(Date()) // ウォッチドッグの起点
+            try s.start()
+            connecting = false
+            onStatus?("\(name) 接続済み")
+        } catch {
+            onStatus?("FLIR 接続失敗: \(error.localizedDescription)（再接続します）")
+            teardown()
+            scheduleReconnect()
         }
     }
 
@@ -104,7 +184,8 @@ final class FlirCameraSource: NSObject, FrameSource,
         let identity = discoveredCamera.identity
         switch identity.cameraType() {
         case .flirOne, .flirEdge, .flirEdgePro:
-            queue.async { self.connect(identity, name: discoveredCamera.displayName) }
+            onStatus?("発見: \(discoveredCamera.displayName)")
+            connQueue.async { self.connect(identity, name: discoveredCamera.displayName) }
         default:
             break
         }
@@ -121,48 +202,13 @@ final class FlirCameraSource: NSObject, FrameSource,
         onStatus?("FLIR ONE が見つからなくなりました")
     }
 
-    // MARK: - 接続
-
-    private func connect(_ identity: FLIRIdentity, name: String) {
-        guard active, !connecting, camera == nil else { return } // 二重接続を防ぐ
-        connecting = true
-        discovery.stop()
-        onStatus?("\(name) に接続中…")
-
-        let cam = FLIRCamera()
-        cam.delegate = self
-        do {
-            try cam.pair(identity, code: "")
-            _ = cam.authenticate(identity, trustedConnectionName: "TireThermal")
-            try cam.connect()
-            guard let s = cam.getStreams().first(where: { $0.isThermal }) ?? cam.getStreams().first else {
-                throw NSError(domain: "TireThermal", code: 1,
-                              userInfo: [NSLocalizedDescriptionKey: "ストリームが見つかりません"])
-            }
-            let st = FLIRThermalStreamer(stream: s)
-            st.autoScale = true
-            st.renderScale = true
-            s.delegate = self
-            camera = cam
-            stream = s
-            streamer = st
-            try s.start()
-            connecting = false
-            onStatus?("\(name) 接続済み")
-        } catch {
-            cam.disconnect()
-            teardown()
-            onStatus?("FLIR 接続失敗: \(error.localizedDescription)（再接続します）")
-            scheduleReconnect()
-        }
-    }
-
     // MARK: - FLIRDataReceivedDelegate
 
     func onDisconnected(_ camera: FLIRCamera, withError error: Error?) {
-        queue.async {
+        onStatus?("FLIR ONE 切断\(error.map { ": \($0.localizedDescription)" } ?? "")")
+        connQueue.async {
+            guard self.camera === camera else { return } // 古い接続の通知は無視
             self.teardown()
-            self.onStatus?("FLIR ONE 切断\(error.map { ": \($0.localizedDescription)" } ?? "")（再接続します）")
             self.scheduleReconnect()
         }
     }
@@ -174,12 +220,13 @@ final class FlirCameraSource: NSObject, FrameSource,
     }
 
     func onImageReceived() {
+        lastFrameAt.set(Date())
         // 前のフレームを処理中なら捨てる（溜めない）
         if frameBusy.get() { return }
+        guard let st = streamerL.get() else { return }
         frameBusy.set(true)
-        queue.async {
+        renderQueue.async {
             defer { self.frameBusy.set(false) }
-            guard let st = self.streamer else { return }
             do { try st.update() } catch { return }
 
             let preview = st.getImage()?.cgImage
@@ -194,6 +241,7 @@ final class FlirCameraSource: NSObject, FrameSource,
                 self.onStatus?("可視光画像が取得できないため、熱画像で判定しています")
             }
             guard let visual = photo ?? preview else { return }
+            guard self.streamerL.get() === st else { return } // 処理中に切断されていたら捨てる
 
             // 判定・保存（保存時は FlirSnapshot が同じフレームを再度参照する）
             self.onFrame?(SourceFrame(visual: visual, thermalPreview: preview,
@@ -210,6 +258,7 @@ final class FlirCameraSource: FrameSource {
     var onStatus: ((String) -> Void)?
     func start() { onStatus?("このビルドには FLIR SDK が含まれていません（iPhoneカメラでテストしてください）") }
     func stop() {}
+    func reconnect() { start() }
 }
 
 #endif

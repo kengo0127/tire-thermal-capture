@@ -9,7 +9,13 @@ final class CaptureController: ObservableObject {
     @Published var preview: CGImage?
     @Published var thermalPreview: CGImage?
     @Published var detection: Detection?
-    @Published var status = "待機中"
+    @Published var status = "待機中" {
+        didSet { appendLog(status) }
+    }
+    /// 直近の動作記録（時刻付き、新しい順）
+    @Published var log: [String] = []
+    /// 1秒あたりの処理フレーム数
+    @Published var fps: Double = 0
     @Published var isRunning = false
     @Published var captureCount = 0
     @Published var lastCapture = ""
@@ -36,6 +42,24 @@ final class CaptureController: ObservableObject {
     private let busyL = Locked(false)
     private let lastShotL = Locked(Date.distantPast)
     private var lastUIUpdate = Date.distantPast
+    private var frameCount = 0
+    private var fpsWindowStart = Date()
+
+    private let logTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
+
+    private func appendLog(_ message: String) {
+        log.insert("\(logTimeFormatter.string(from: Date())) \(message)", at: 0)
+        if log.count > 6 { log.removeLast(log.count - 6) }
+    }
+
+    /// FLIR を手動で再接続
+    func reconnect() {
+        source?.reconnect()
+    }
 
     init() {
         let d = UserDefaults.standard
@@ -103,6 +127,17 @@ final class CaptureController: ObservableObject {
             }
         }
 
+        // 処理fps（1秒ごとに更新）
+        frameCount += 1
+        var newFps: Double?
+        let window = now.timeIntervalSince(fpsWindowStart)
+        if window >= 1 {
+            newFps = Double(frameCount) / window
+            frameCount = 0
+            fpsWindowStart = now
+        }
+        if let newFps { DispatchQueue.main.async { self.fps = newFps } }
+
         // UI 更新は最大 15fps 程度に間引く
         let shouldUpdate = saved != nil || saveError != nil || now.timeIntervalSince(lastUIUpdate) > 0.066
         guard shouldUpdate else { return }
@@ -115,7 +150,7 @@ final class CaptureController: ObservableObject {
                 self.captureCount += 1
                 self.lastCapture = saved.baseName
             }
-            if let saveError { self.status = saveError }
+                if let saveError { self.status = saveError }
         }
     }
 }
