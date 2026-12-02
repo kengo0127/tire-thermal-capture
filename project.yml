@@ -16,8 +16,6 @@ targets:
     platform: iOS
     sources:
       - path: App/Sources
-      - path: models/yoloe_tire.mlpackage
-        optional: true # Core ML モデル（CI で書き出し、ビルド時に .mlmodelc にコンパイルされる）
     info:
       path: App/Info.plist
       properties:

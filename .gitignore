@@ -3,8 +3,6 @@ Vendor/*
 !Vendor/.gitkeep
 
 # 生成物
-models/*.mlpackage
-models/*.pt
 *.pt
 *.xcodeproj/
 project.generated.yml

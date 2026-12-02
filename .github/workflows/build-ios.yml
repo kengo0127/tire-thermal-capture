@@ -37,32 +37,6 @@ jobs:
           find sdk-src -name "*.xcframework" -prune -exec cp -R {} Vendor/ \;
           ls Vendor
 
-      # ---- YOLOE → Core ML（キャッシュがあれば再利用）----
-      - name: Cache Core ML model
-        id: model-cache
-        uses: actions/cache@v4
-        with:
-          path: models/yoloe_tire.mlpackage
-          key: yoloe-${{ hashFiles('scripts/export_yoloe.py') }}
-
-      - uses: actions/setup-python@v5
-        if: steps.model-cache.outputs.cache-hit != 'true'
-        with:
-          python-version: "3.11"
-
-      - name: Export YOLOE to Core ML
-        if: steps.model-cache.outputs.cache-hit != 'true'
-        run: |
-          # coremltools が対応する torch / numpy に固定（最新 torch だと変換に失敗しやすい）
-          pip install -q "torch==2.7.1" "torchvision==0.22.1" "numpy<=2.3.5" "coremltools==9.0" ultralytics
-          set +e
-          python scripts/export_yoloe.py --classes tire,wheel 2>&1 | tee export.log
-          rc=${PIPESTATUS[0]}
-          if [ $rc -ne 0 ]; then
-            echo "::error title=export failed::$(tail -n 40 export.log | sed -e ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')"
-          fi
-          exit $rc
-
       # ---- ビルド（署名なし。iPhone へは Windows の Sideloadly で署名・インストール）----
       - name: Generate Xcode project
         run: |

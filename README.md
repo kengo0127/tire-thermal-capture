@@ -2,7 +2,7 @@
 
 iPhone + FLIR ONE Pro で、タイヤを自動検知したときに RGB 画像と熱画像を端末内に保存する iOS アプリです。
 
-- 検知: YOLOE（テキストプロンプト `tire`, `wheel` を焼き込んだ Core ML モデル）。学習やアノテーションは不要です。
+- 検知: iOS 標準の画像分類（Vision の `VNClassifyImageRequest`）で、タイヤ系ラベル（tire / wheel 等）の信頼度を判定します。学習やアノテーションは不要で、外部モデルやオープンソースライブラリは使いません。画像全体の分類なので、枠（位置）は表示されません。
 - 撮影: FLIR ONE Pro の可視光カメラで検知し、同じフレームの熱画像を保存します。
 - 保存: iPhone 内のみ（「ファイル」アプリ →「このiPhone内」→「タイヤ熱画像」→ `captures/yyyyMMdd/`）。
   - サーバーやクラウドへの送信機能はありません。iCloud バックアップの対象からも外しています。
@@ -58,17 +58,9 @@ GitHub Actions の macOS 環境でビルドし、Windows の Sideloadly で iPho
 
 **無料 Apple ID の制約:** 7 日でアプリが起動しなくなります。その場合は Sideloadly で再インストールしてください（撮影データは残ります）。
 
-## モデルの書き出し（再現手順）
-
-```bash
-pip install ultralytics coremltools
-python scripts/export_yoloe.py --classes tire,wheel
-# → models/yoloe_tire.mlpackage
-```
-
-CI が自動で実行します。`scripts/export_yoloe.py` を変更するとモデルを作り直します。
-
 ## ライセンス
 
-- **Ultralytics YOLOE: AGPL-3.0**。このアプリのソースコードは公開しています。配布や商用化する場合は再確認が必要です。
-- **FLIR Thermal SDK for Mobile**: Teledyne FLIR のライセンス条件に従います（このリポジトリには含めていません）。
+- **FLIR Thermal SDK for Mobile**: Teledyne FLIR の SDK ライセンス契約に従います（このリポジトリには含めていません）。
+  - 第三者（顧客を含む）にアプリを配布する前に、FLIR の審査・承認が必要です（5.1 条）。
+  - SDK は、コピーレフト型のオープンソース（GPL / AGPL など）と組み合わせられません（2.2 条(iii)）。そのため検知には、オープンソースのモデル（YOLO 等）ではなく iOS 標準の Vision を使っています。**GPL / AGPL のライブラリやモデルは追加しないでください。**
+- **Apple Vision / SwiftUI / AVFoundation**: iOS SDK に含まれる標準フレームワークです。

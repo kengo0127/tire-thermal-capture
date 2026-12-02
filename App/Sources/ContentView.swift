@@ -23,6 +23,13 @@ struct ContentView: View {
             }
             .font(.subheadline)
 
+            // 分類上位3件（閾値・ラベル調整用）
+            if let top = c.detection?.topLabels, !top.isEmpty {
+                Text(top.map { String(format: "%@ %.2f", $0.0, $0.1) }.joined(separator: " / "))
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
             if !c.lastCapture.isEmpty {
                 Text("最終: \(c.lastCapture)")
                     .font(.caption).foregroundStyle(.secondary)
@@ -44,8 +51,9 @@ struct ContentView: View {
     }
 
     private var detectionText: String {
-        guard let d = c.detection else { return "検知なし" }
-        return String(format: "%@ %.2f", d.label, d.confidence)
+        guard let d = c.detection else { return "判定待ち" }
+        let hit = d.confidence >= Float(c.threshold)
+        return String(format: "%@ タイヤ %.2f (%@)", hit ? "●" : "○", d.confidence, d.label)
     }
 
     private var preview: some View {
@@ -58,13 +66,13 @@ struct ContentView: View {
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                         .frame(width: geo.size.width, height: geo.size.height)
-                    if let d = c.detection {
+                    if let d = c.detection, let rect = d.rect {
                         let hit = d.confidence >= Float(c.threshold)
                         Rectangle()
                             .stroke(hit ? Color.green : Color.yellow, lineWidth: 3)
-                            .frame(width: d.rect.width * fit.width, height: d.rect.height * fit.height)
-                            .position(x: fit.minX + d.rect.midX * fit.width,
-                                      y: fit.minY + d.rect.midY * fit.height)
+                            .frame(width: rect.width * fit.width, height: rect.height * fit.height)
+                            .position(x: fit.minX + rect.midX * fit.width,
+                                      y: fit.minY + rect.midY * fit.height)
                     }
                 } else {
                     Text("カメラ待機中").foregroundStyle(.white)
@@ -97,7 +105,7 @@ struct ContentView: View {
 
             HStack {
                 Text("閾値 \(c.threshold, specifier: "%.2f")").frame(width: 90, alignment: .leading)
-                Slider(value: $c.threshold, in: 0.1...0.95, step: 0.05)
+                Slider(value: $c.threshold, in: 0.05...0.95, step: 0.05)
             }
             HStack {
                 Text("間隔 \(Int(c.cooldown))秒").frame(width: 90, alignment: .leading)

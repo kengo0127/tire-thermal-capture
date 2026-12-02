@@ -1,11 +1,13 @@
 import CoreGraphics
 import Foundation
 
-/// 検知結果（rect は 0〜1 正規化、原点は左上）
+/// 検知結果（rect は 0〜1 正規化・原点左上。画像分類では nil）
 struct Detection {
     let label: String
     let confidence: Float
-    let rect: CGRect
+    let rect: CGRect?
+    /// 分類結果の上位（調整用に画面表示）
+    var topLabels: [(String, Float)] = []
 }
 
 struct ThermalStats {

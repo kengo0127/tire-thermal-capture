@@ -39,7 +39,7 @@ final class CaptureController: ObservableObject {
 
     init() {
         let d = UserDefaults.standard
-        let th = d.object(forKey: "threshold") as? Double ?? 0.5
+        let th = d.object(forKey: "threshold") as? Double ?? 0.3
         let cd = d.object(forKey: "cooldown") as? Double ?? 3
         threshold = th
         cooldown = cd
@@ -48,9 +48,13 @@ final class CaptureController: ObservableObject {
         cooldownL = Locked(cd)
 
         do {
-            detector = try TireDetector()
+            let d = try TireDetector()
+            detector = d
+            status = d.targetLabels.isEmpty
+                ? "この端末の分類器にタイヤ系ラベルがありません"
+                : "判定ラベル: " + d.targetLabels.joined(separator: ", ")
         } catch {
-            status = error.localizedDescription
+            status = "分類器の初期化に失敗: \(error.localizedDescription)"
         }
         switchSource()
     }
