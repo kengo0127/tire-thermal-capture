@@ -12,7 +12,7 @@ private struct FlirSnapshot: ThermalSnapshot {
     let image: FLIRThermalImage
 
     var stats: ThermalStats? {
-        guard let s = image.getImageStatistics() else { return nil }
+        guard let s = image.getStatistics() else { return nil }
         return ThermalStats(min: s.getMin().asCelsius().value,
                             max: s.getMax().asCelsius().value,
                             average: s.getAverage().asCelsius().value)
@@ -20,7 +20,7 @@ private struct FlirSnapshot: ThermalSnapshot {
 
     /// 放射 JPEG（温度データ入り）で保存
     func saveRadiometric(to url: URL) throws {
-        try image.saveAs(url.path)
+        try image.save(as: url.path)
     }
 }
 
