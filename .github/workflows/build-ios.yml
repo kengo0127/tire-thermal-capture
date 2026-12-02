@@ -9,7 +9,7 @@ jobs:
   build:
     runs-on: macos-15
     env:
-      # FLIR SDK を置いた非公開リポジトリ（同じアカウント内）
+      # FLIR SDK の zip を Release に添付した非公開リポジトリ（同じアカウント内）
       SDK_REPO: ${{ github.repository_owner }}/flir-thermal-sdk-private
       HAS_SDK: ${{ secrets.FLIR_SDK_TOKEN != '' }}
       IPA_PASSWORD: ${{ secrets.IPA_PASSWORD }}
@@ -20,21 +20,20 @@ jobs:
         with:
           xcode-version: latest-stable
 
-      # ---- FLIR SDK（非公開リポジトリから取得。公開リポジトリには含めない）----
-      - name: Checkout FLIR SDK (private)
+      # ---- FLIR SDK（非公開リポジトリの最新 Release に添付した SDK zip を取得。公開側には含めない）----
+      - name: Download FLIR SDK (private release)
         if: env.HAS_SDK == 'true'
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ env.SDK_REPO }}
-          token: ${{ secrets.FLIR_SDK_TOKEN }}
-          path: sdk-src
-
-      - name: Install FLIR SDK frameworks
-        if: env.HAS_SDK == 'true'
+        env:
+          TOKEN: ${{ secrets.FLIR_SDK_TOKEN }}
         run: |
-          # zip で置かれていれば展開
-          find sdk-src -name "*.zip" -maxdepth 3 -exec unzip -q -o {} -d sdk-src/unzipped \;
-          find sdk-src -name "*.xcframework" -prune -exec cp -R {} Vendor/ \;
+          set -euo pipefail
+          api="https://api.github.com/repos/${SDK_REPO}/releases/latest"
+          asset_url=$(curl -fsSL -H "Authorization: Bearer $TOKEN" "$api" \
+            | python3 -c "import sys,json; a=[x for x in json.load(sys.stdin)['assets'] if x['name'].startswith('atlas-objc-sdk-ios') and x['name'].endswith('.zip')]; print(a[0]['url'])")
+          curl -fsSL -H "Authorization: Bearer $TOKEN" -H "Accept: application/octet-stream" -o sdk.zip "$asset_url"
+          mkdir -p sdk-src && unzip -q sdk.zip -d sdk-src
+          # FLIR ONE に必要なものだけ（サンプル同様、MeterLink は不要）
+          find sdk-src -name "*.xcframework" -prune ! -name "MeterLink.xcframework" -exec cp -R {} Vendor/ \;
           ls Vendor
 
       # ---- ビルド（署名なし。iPhone へは Windows の Sideloadly で署名・インストール）----

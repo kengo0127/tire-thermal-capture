@@ -4,20 +4,23 @@ import Foundation
 import ThermalSDK
 import UIKit
 
-// NOTE: FLIR Thermal SDK for Mobile (iOS) の API 名は SDK 付属のヘッダ／サンプルと照合して調整すること。
-// 流れ: FLIRDiscovery で FLIR ONE を発見 → FLIRCamera で接続 → FLIRStream 開始
-//       → FLIRThermalStreamer でフレーム更新 → withThermalImage で熱画像・可視光画像を取得
+// FLIR Thermal SDK for Mobile (iOS, Atlas 2.24) 用。
+// 流れ: FLIRDiscovery で FLIR ONE を発見 → FLIRCamera で pair / authenticate / connect
+//       → FLIRStream 開始 → FLIRThermalStreamer.update() → withThermalImage で熱画像と可視光画像を取得
 
 private struct FlirSnapshot: ThermalSnapshot {
     let image: FLIRThermalImage
 
     var stats: ThermalStats? {
-        guard let s = image.getStatistics() else { return nil }
-        return ThermalStats(min: s.getMin().value, max: s.getMax().value, average: s.getAverage().value)
+        guard let s = image.getImageStatistics() else { return nil }
+        return ThermalStats(min: s.getMin().asCelsius().value,
+                            max: s.getMax().asCelsius().value,
+                            average: s.getAverage().asCelsius().value)
     }
 
+    /// 放射 JPEG（温度データ入り）で保存
     func saveRadiometric(to url: URL) throws {
-        try image.save(as: url.path)
+        try image.saveAs(url.path)
     }
 }
 
@@ -32,6 +35,7 @@ final class FlirCameraSource: NSObject, FrameSource,
     private var stream: FLIRStream?
     private var streamer: FLIRThermalStreamer?
     private let queue = DispatchQueue(label: "flir.camera")
+    private var warnedNoPhoto = false
 
     override init() {
         super.init()
@@ -40,7 +44,7 @@ final class FlirCameraSource: NSObject, FrameSource,
 
     func start() {
         onStatus?("FLIR ONE を探しています…（本体の電源を確認）")
-        discovery.start(.lightning)
+        discovery.start(.lightning) // FLIR ONE Pro（有線）
     }
 
     func stop() {
@@ -57,7 +61,13 @@ final class FlirCameraSource: NSObject, FrameSource,
     // MARK: - FLIRDiscoveryEventDelegate
 
     func cameraDiscovered(_ discoveredCamera: FLIRDiscoveredCamera) {
-        queue.async { self.connect(discoveredCamera.identity) }
+        let identity = discoveredCamera.identity
+        switch identity.cameraType() {
+        case .flirOne, .flirEdge, .flirEdgePro:
+            queue.async { self.connect(identity, name: discoveredCamera.displayName) }
+        default:
+            break
+        }
     }
 
     func discoveryError(_ error: String, netServiceError nsnetserviceserror: Int32,
@@ -65,31 +75,36 @@ final class FlirCameraSource: NSObject, FrameSource,
         onStatus?("FLIR 検索エラー: \(error)")
     }
 
+    func discoveryFinished(_ iface: FLIRCommunicationInterface) {}
+
     func cameraLost(_ cameraIdentity: FLIRIdentity) {
-        onStatus?("FLIR ONE が切断されました")
+        onStatus?("FLIR ONE が見つからなくなりました")
     }
 
     // MARK: - 接続
 
-    private func connect(_ identity: FLIRIdentity) {
-        guard camera == nil else { return }
-        let cam = FLIRCamera()
+    private func connect(_ identity: FLIRIdentity, name: String) {
+        if camera?.isConnected() == true { return }
+        let cam = camera ?? FLIRCamera()
         cam.delegate = self
+        camera = cam
+        onStatus?("\(name) に接続中…")
         do {
-            try cam.connect(identity)
-            guard let s = cam.getStreams().first else {
+            try cam.pair(identity, code: "")
+            _ = cam.authenticate(identity, trustedConnectionName: "TireThermal")
+            try cam.connect()
+            guard let s = cam.getStreams().first(where: { $0.isThermal }) ?? cam.getStreams().first else {
                 onStatus?("FLIR のストリームが見つかりません")
                 return
             }
-            s.delegate = self
             let st = FLIRThermalStreamer(stream: s)
             st.autoScale = true
             st.renderScale = true
-            try s.start()
-            camera = cam
+            s.delegate = self
             stream = s
             streamer = st
-            onStatus?("FLIR ONE 接続済み")
+            try s.start()
+            onStatus?("\(name) 接続済み")
         } catch {
             onStatus?("FLIR 接続失敗: \(error.localizedDescription)")
         }
@@ -99,11 +114,10 @@ final class FlirCameraSource: NSObject, FrameSource,
 
     func onDisconnected(_ camera: FLIRCamera, withError error: Error?) {
         queue.async {
-            self.camera = nil
             self.stream = nil
             self.streamer = nil
         }
-        onStatus?("FLIR ONE 切断: \(error?.localizedDescription ?? "")")
+        onStatus?("FLIR ONE 切断\(error.map { ": \($0.localizedDescription)" } ?? "")")
     }
 
     // MARK: - FLIRStreamDelegate
@@ -119,8 +133,14 @@ final class FlirCameraSource: NSObject, FrameSource,
             let preview = st.getImage()?.cgImage
             st.withThermalImage { image in
                 image.setTemperatureUnit(.CELSIUS)
-                guard let photo = image.getPhoto()?.cgImage else { return }
-                self.onFrame?(SourceFrame(visual: photo, thermalPreview: preview,
+                // getPhoto: 可視光カメラの生画像（熱画像とは位置合わせされていない）
+                let photo = image.getPhoto()?.cgImage
+                if photo == nil && !self.warnedNoPhoto {
+                    self.warnedNoPhoto = true
+                    self.onStatus?("可視光画像が取得できないため、熱画像で判定しています")
+                }
+                guard let visual = photo ?? preview else { return }
+                self.onFrame?(SourceFrame(visual: visual, thermalPreview: preview,
                                           thermal: FlirSnapshot(image: image)))
             }
         }

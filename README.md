@@ -30,8 +30,10 @@ GitHub Actions の macOS 環境でビルドし、Windows の Sideloadly で iPho
 
 ### 1. FLIR SDK を非公開リポジトリに置く（初回のみ）
 
-1. Teledyne FLIR の開発者サイトで登録し、**FLIR Thermal SDK for Mobile（iOS）** をダウンロードします。
-2. GitHub で **Private** リポジトリ `flir-thermal-sdk-private` を作り、SDK（zip のままでも可）をアップロードします。
+1. Teledyne FLIR の開発者サイトで登録し、FLIR Mobile SDK - Developer Hub から **Atlas iOS SDK の「iOS (Multiplatform xcframeworks)」**（`atlas-objc-sdk-ios-xcode16-<版>.zip`）をダウンロードします。
+2. GitHub で **Private** リポジトリ `flir-thermal-sdk-private` を作り、**Releases** に新しいリリースを作って、その zip を添付します。
+   - zip は 100MB を超えるため、通常のファイルとしては置けません。Release への添付は 1 ファイル 2GB まで置けます。
+   - SDK を更新するときは、新しいリリースを作って新しい zip を添付します。CI は最新のリリースを使います。
 3. GitHub → Settings → Developer settings → Fine-grained personal access token を作ります。
    - 対象リポジトリ: `flir-thermal-sdk-private` のみ
    - 権限: Contents: Read-only
