@@ -53,8 +53,15 @@ jobs:
       - name: Export YOLOE to Core ML
         if: steps.model-cache.outputs.cache-hit != 'true'
         run: |
-          pip install -q ultralytics coremltools
-          python scripts/export_yoloe.py --classes tire,wheel
+          # coremltools が対応する torch / numpy に固定（最新 torch だと変換に失敗しやすい）
+          pip install -q "torch==2.7.1" "torchvision==0.22.1" "numpy<=2.3.5" "coremltools==9.0" ultralytics
+          set +e
+          python scripts/export_yoloe.py --classes tire,wheel 2>&1 | tee export.log
+          rc=${PIPESTATUS[0]}
+          if [ $rc -ne 0 ]; then
+            echo "::error title=export failed::$(tail -n 40 export.log | sed -e ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')"
+          fi
+          exit $rc
 
       # ---- ビルド（署名なし。iPhone へは Windows の Sideloadly で署名・インストール）----
       - name: Generate Xcode project
@@ -65,12 +72,19 @@ jobs:
 
       - name: Build
         run: |
+          set +e
           xcodebuild -project TireThermal.xcodeproj -scheme TireThermal \
             -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build | tail -n 80
-          test "${PIPESTATUS[0]}" -eq 0
+            build > build.log 2>&1
+          rc=$?
+          tail -n 80 build.log
+          if [ $rc -ne 0 ]; then
+            # ログインなしでも見られるよう、コンパイルエラーを注釈に出す
+            grep -E "error:" build.log | sort -u | head -n 10 | while IFS= read -r l; do echo "::error::$l"; done
+          fi
+          exit $rc
 
       - name: Package IPA
         run: |
