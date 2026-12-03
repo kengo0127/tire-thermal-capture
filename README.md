@@ -73,6 +73,15 @@ python tools/flir_to_csv.py <撮影フォルダ または *_thermal.jpg> --png
 - 保存される温度データは、センサー（160×120）の値を 480×640 に拡大したものです。そのため、最高・最低温度は `captures.csv`（SDK の計算値）と 1〜2℃ ずれることがあります。平均温度はほぼ一致します。
 - 放射率など温度の計算条件は、撮影時の設定（既定値）を使います。
 
+## その他の PC 用補助ツール（`tools/`）
+
+| スクリプト | 用途 |
+|---|---|
+| `unzip_ipa_7z.py` | CI 成果物（パスワード付き 7z）を展開する（`pip install py7zr`） |
+| `pull_captures.py` | USB 接続した iPhone から撮影データを PC にコピーする（`pip install pymobiledevice3`、Windows は iTunes が必要） |
+
+どちらも PC 専用のツールで、アプリ本体には含まれません。pymobiledevice3 は GPL-3.0 のため、アプリや FLIR SDK とは組み合わせないでください。
+
 ## ライセンス
 
 - **FLIR Thermal SDK for Mobile**: Teledyne FLIR の SDK ライセンス契約に従います（このリポジトリには含めていません）。
