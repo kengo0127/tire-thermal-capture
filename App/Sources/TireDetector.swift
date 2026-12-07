@@ -46,11 +46,11 @@ final class TireDetector {
         let bestWhole = bestTire(in: results)
 
         // 候補枠ごとに、枠内だけを分類してタイヤの confidence を求める
-        let candidates = (saliency.results?.first?.salientObjects ?? [])
-            .map(\.boundingBox)
-            .filter { $0.width * $0.height >= minCandidateArea }
-            .sorted { $0.width * $0.height > $1.width * $1.height }
-            .prefix(maxCandidates)
+        let objects: [VNRectangleObservation] = saliency.results?.first?.salientObjects ?? []
+        var rects: [CGRect] = objects.map { $0.boundingBox }
+        rects = rects.filter { (r: CGRect) -> Bool in r.width * r.height >= minCandidateArea }
+        rects.sort { (a: CGRect, b: CGRect) -> Bool in a.width * a.height > b.width * b.height }
+        let candidates: [CGRect] = Array(rects.prefix(maxCandidates))
 
         var boxes: [DetectedBox] = []
         if !candidates.isEmpty {
