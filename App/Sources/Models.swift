@@ -1,13 +1,39 @@
 import CoreGraphics
 import Foundation
 
-/// 検知結果（rect は 0〜1 正規化・原点左上。画像分類では nil）
+/// タイヤ候補の枠（Bounding Box）。rect は 0〜1 正規化・原点左上。
+struct DetectedBox {
+    let rect: CGRect
+    /// この枠内のタイヤらしさ
+    let confidence: Float
+    let label: String
+
+    /// タイヤ面積率[%] = 枠の面積 ÷ 画像全体の面積 × 100
+    var areaPercent: Double { Double(rect.width * rect.height) * 100 }
+}
+
+/// 検知結果
 struct Detection {
+    /// 画像全体の分類でのタイヤ判定（参考表示用）
     let label: String
     let confidence: Float
-    let rect: CGRect?
+    /// タイヤ候補の枠（それぞれ枠内を分類した confidence 付き）
+    var boxes: [DetectedBox] = []
     /// 分類結果の上位（調整用に画面表示）
     var topLabels: [(String, Float)] = []
+
+    /// confidence が閾値以上の枠のうち、面積が最大の枠（面積率の判定に使う）
+    func largestBox(minConfidence: Float) -> DetectedBox? {
+        boxes.filter { $0.confidence >= minConfidence }
+            .max { $0.areaPercent < $1.areaPercent }
+    }
+
+    /// 自動撮影の条件: confidence 閾値を超える最大の枠の面積率が、面積率の閾値以上
+    func shouldCapture(minConfidence: Float, minAreaPercent: Double) -> DetectedBox? {
+        guard let box = largestBox(minConfidence: minConfidence),
+              box.areaPercent >= minAreaPercent else { return nil }
+        return box
+    }
 }
 
 /// 温度（℃）。画面全体の値と、中心スポット・測定枠（ROI）の値。

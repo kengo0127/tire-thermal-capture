@@ -29,7 +29,7 @@ final class CaptureStore {
         try? url.setResourceValues(values)
     }
 
-    func save(frame: SourceFrame, detection: Detection, at date: Date) throws -> CaptureRecord {
+    func save(frame: SourceFrame, detection: Detection, box: DetectedBox?, at date: Date) throws -> CaptureRecord {
         let stamp = stampFormatter.string(from: date)
         let dayDir = root.appendingPathComponent(String(stamp.prefix(8)), isDirectory: true)
         try FileManager.default.createDirectory(at: dayDir, withIntermediateDirectories: true)
@@ -57,7 +57,7 @@ final class CaptureStore {
             files.append(name)
         }
 
-        try appendLog(dayDir: dayDir, stamp: stamp, detection: detection,
+        try appendLog(dayDir: dayDir, stamp: stamp, detection: detection, box: box,
                       stats: stats, files: files)
         return CaptureRecord(baseName: stamp, files: files)
     }
@@ -70,15 +70,31 @@ final class CaptureStore {
     }
 
     /// 撮影ごとの記録（日時・検知信頼度・温度統計・ファイル名）
-    private func appendLog(dayDir: URL, stamp: String, detection: Detection,
+    private func appendLog(dayDir: URL, stamp: String, detection: Detection, box: DetectedBox?,
                            stats: ThermalStats?, files: [String]) throws {
-        // 列: 中心スポット・測定枠（タイヤを合わせる中央の四角）・枠内最高温度の画素座標・画面全体
-        let url = dayDir.appendingPathComponent("measurements.csv")
+        // 列: 画像全体の判定・撮影判定に使った枠・中心スポット・測定枠（タイヤを合わせる中央の四角）・
+        //     枠内最高温度の画素座標・画面全体
+        let header = "timestamp,label,confidence,bbox_label,bbox_conf,bbox_area_pct,bbox_xywh,"
+            + "spot_c,roi_max_c,roi_avg_c,roi_min_c,"
+            + "roi_max_x,roi_max_y,frame_max_c,frame_avg_c,frame_min_c,"
+            + "image_w,image_h,roi_rect_xywh,files"
+        // 同じ日に旧版（枠の列なし）で撮った measurements.csv があれば、列がずれないよう別ファイルに書く
+        var url = dayDir.appendingPathComponent("measurements.csv")
+        if let existing = try? String(contentsOf: url, encoding: .utf8),
+           existing.split(separator: "\n", maxSplits: 1).first.map(String.init) != header {
+            url = dayDir.appendingPathComponent("measurements_bbox.csv")
+        }
         func fmt(_ v: Double?) -> String { v.map { String(format: "%.2f", $0) } ?? "" }
         func px(_ v: CGFloat?) -> String { v.map { String(Int($0.rounded())) } ?? "" }
         let roi = stats?.imageSize.map { MeasurementROI.pixelRect(width: $0.width, height: $0.height) }
         let line = [
             stamp, detection.label, String(format: "%.3f", detection.confidence),
+            // 撮影の判定に使った枠（xywh は 0〜1 正規化・原点左上）
+            box?.label ?? "",
+            box.map { String(format: "%.3f", $0.confidence) } ?? "",
+            box.map { String(format: "%.2f", $0.areaPercent) } ?? "",
+            box.map { String(format: "%.4f %.4f %.4f %.4f",
+                             $0.rect.minX, $0.rect.minY, $0.rect.width, $0.rect.height) } ?? "",
             fmt(stats?.spot),
             fmt(stats?.roiMax), fmt(stats?.roiAvg), fmt(stats?.roiMin),
             px(stats?.roiHotSpotPx?.x), px(stats?.roiHotSpotPx?.y),
@@ -89,10 +105,7 @@ final class CaptureStore {
         ].joined(separator: ",") + "\n"
 
         if !FileManager.default.fileExists(atPath: url.path) {
-            let header = "timestamp,label,confidence,spot_c,roi_max_c,roi_avg_c,roi_min_c,"
-                + "roi_max_x,roi_max_y,frame_max_c,frame_avg_c,frame_min_c,"
-                + "image_w,image_h,roi_rect_xywh,files\n"
-            try header.data(using: .utf8)!.write(to: url)
+            try (header + "\n").data(using: .utf8)!.write(to: url)
         }
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }

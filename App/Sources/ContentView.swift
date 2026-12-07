@@ -55,22 +55,94 @@ struct ContentView: View {
 
             settings
 
-            Button(action: { c.isRunning ? c.stop() : c.start() }) {
-                Text(c.isRunning ? "Stop" : "Start")
-                    .font(.title2.bold())
+            // 下部ボタン: 撮影中は STOP。停止中の START は画面中央のポップアップで出す
+            if c.isRunning {
+                Button(action: { c.stop() }) {
+                    Text("Stop")
+                        .font(.title2.bold())
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+            } else if !c.cameraLive {
+                Text("カメラ待機中…（認識すると START が表示されます）")
+                    .font(.subheadline).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(c.isRunning ? .red : .blue)
         }
         .padding()
+        .overlay {
+            if !c.isRunning && c.cameraLive { startPopup }
+        }
+        .animation(.easeInOut(duration: 0.2), value: c.isRunning)
+        .animation(.easeInOut(duration: 0.2), value: c.cameraLive)
     }
 
+    /// カメラ認識後（再接続・STOP 後を含む）に画面中央に出す START ボタン
+    private var startPopup: some View {
+        VStack(spacing: 12) {
+            Text("カメラを認識しました").font(.headline)
+            Text(String(format: "撮影条件: confidence ≥ %.2f かつ 面積率 ≥ %.0f%%",
+                        c.threshold, c.areaThreshold))
+                .font(.caption).foregroundStyle(.secondary)
+            Button(action: { c.start() }) {
+                Text("START")
+                    .font(.largeTitle.bold())
+                    .frame(width: 200)
+                    .padding(.vertical, 16)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.blue)
+        }
+        .padding(24)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+        .shadow(radius: 12)
+        .transition(.scale(scale: 0.9).combined(with: .opacity))
+    }
+
+    /// ● = 撮影条件を満たす。枠は「confidence 閾値を超える最大の枠」（なければ confidence 最大の枠）
     private var detectionText: String {
         guard let d = c.detection else { return "判定待ち" }
-        let hit = d.confidence >= Float(c.threshold)
-        return String(format: "%@ タイヤ %.2f (%@)", hit ? "●" : "○", d.confidence, d.label)
+        let th = Float(c.threshold)
+        if let box = d.largestBox(minConfidence: th) {
+            let hit = box.areaPercent >= c.areaThreshold
+            return String(format: "%@ タイヤ %.2f 面積 %.1f%%", hit ? "●" : "○", box.confidence, box.areaPercent)
+        }
+        let best = d.boxes.max { $0.confidence < $1.confidence }
+        return String(format: "○ タイヤ %.2f 面積 -（全体 %.2f）", best?.confidence ?? 0, d.confidence)
+    }
+
+    /// 可視光画像の上に候補枠を描く。撮影判定に使う枠（閾値超えの最大）は太線、
+    /// その他の閾値超えは細い黄色、閾値未満は灰色。
+    private func boxesOverlay(size: CGSize) -> some View {
+        let boxes = c.detection?.boxes ?? []
+        let th = Float(c.threshold)
+        let target = c.detection?.largestBox(minConfidence: th)
+        return ZStack(alignment: .topLeading) {
+            ForEach(Array(boxes.enumerated()), id: \.offset) { _, b in
+                let r = CGRect(x: b.rect.minX * size.width, y: b.rect.minY * size.height,
+                               width: b.rect.width * size.width, height: b.rect.height * size.height)
+                let isTarget = target.map { $0.rect == b.rect } ?? false
+                let hit = isTarget && b.areaPercent >= c.areaThreshold
+                let color: Color = hit ? .green : (b.confidence >= th ? .yellow : .gray)
+                Rectangle()
+                    .stroke(color, lineWidth: isTarget ? 3 : 1)
+                    .frame(width: r.width, height: r.height)
+                    .position(x: r.midX, y: r.midY)
+                if isTarget {
+                    Text(String(format: "%.2f / %.1f%%", b.confidence, b.areaPercent))
+                        .font(.caption2.bold().monospacedDigit())
+                        .foregroundStyle(.black)
+                        .padding(2)
+                        .background(color)
+                        .position(x: r.minX + 40, y: max(r.minY - 8, 8))
+                }
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .allowsHitTesting(false)
     }
 
     /// FLIR 接続中は熱画像をメイン表示（測定枠・中心スポット付き）、可視光を右上の小窓に。
@@ -86,6 +158,11 @@ struct ContentView: View {
                     Image(decorative: img, scale: 1)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
+                        .overlay {
+                            if inset == nil {
+                                GeometryReader { g in boxesOverlay(size: g.size) }
+                            }
+                        }
                         .frame(width: geo.size.width, height: geo.size.height)
                     if c.thermalPreview != nil {
                         measurementOverlay(fit: fit, aspect: size.width / size.height)
@@ -97,6 +174,7 @@ struct ContentView: View {
                 if let v = inset {
                     Image(decorative: v, scale: 1)
                         .resizable().aspectRatio(contentMode: .fit)
+                        .overlay { GeometryReader { g in boxesOverlay(size: g.size) } }
                         .frame(width: geo.size.width * 0.3)
                         .border(Color.white, width: 1)
                         .padding(8)
@@ -147,6 +225,10 @@ struct ContentView: View {
             HStack {
                 Text("閾値 \(c.threshold, specifier: "%.2f")").frame(width: 90, alignment: .leading)
                 Slider(value: $c.threshold, in: 0.05...0.95, step: 0.05)
+            }
+            HStack {
+                Text("面積 \(Int(c.areaThreshold))%").frame(width: 90, alignment: .leading)
+                Slider(value: $c.areaThreshold, in: 0...50, step: 1)
             }
             HStack {
                 Text("間隔 \(Int(c.cooldown))秒").frame(width: 90, alignment: .leading)
