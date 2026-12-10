@@ -135,7 +135,7 @@ final class CaptureController: ObservableObject {
         defer { busyL.set(false) }
         lastFrameL.set(Date())
 
-        let det = (try? detector?.detect(frame.visual)) ?? nil
+        let det = (try? detector?.detect(frame.visual, minConfidence: thresholdL.get())) ?? nil
 
         var saved: CaptureRecord?
         var saveError: String?

@@ -120,7 +120,15 @@ struct ContentView: View {
         let boxes = c.detection?.boxes ?? []
         let th = Float(c.threshold)
         let target = c.detection?.largestBox(minConfidence: th)
+        let regions = c.detection?.regions ?? []
         return ZStack(alignment: .topLeading) {
+            // 元の候補枠（車体など）: 灰色の点線
+            ForEach(Array(regions.enumerated()), id: \.offset) { _, g in
+                Rectangle()
+                    .stroke(Color.gray, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    .frame(width: g.width * size.width, height: g.height * size.height)
+                    .position(x: g.midX * size.width, y: g.midY * size.height)
+            }
             ForEach(Array(boxes.enumerated()), id: \.offset) { _, b in
                 let r = CGRect(x: b.rect.minX * size.width, y: b.rect.minY * size.height,
                                width: b.rect.width * size.width, height: b.rect.height * size.height)

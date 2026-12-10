@@ -19,6 +19,8 @@ struct Detection {
     let confidence: Float
     /// タイヤ候補の枠（それぞれ枠内を分類した confidence 付き）
     var boxes: [DetectedBox] = []
+    /// 顕著物体検出の元の候補枠（車体など。画面に参考表示するだけ）
+    var regions: [CGRect] = []
     /// 分類結果の上位（調整用に画面表示）
     var topLabels: [(String, Float)] = []
 
