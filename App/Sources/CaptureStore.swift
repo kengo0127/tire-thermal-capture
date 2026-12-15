@@ -87,27 +87,37 @@ final class CaptureStore {
         func fmt(_ v: Double?) -> String { v.map { String(format: "%.2f", $0) } ?? "" }
         func px(_ v: CGFloat?) -> String { v.map { String(Int($0.rounded())) } ?? "" }
         let roi = stats?.imageSize.map { MeasurementROI.pixelRect(width: $0.width, height: $0.height) }
-        let line = [
-            stamp, meta.trigger, meta.autoConditionMet ? "1" : "0",
-            csv(meta.conditions.distance), csv(meta.conditions.height), csv(meta.conditions.angle),
-            meta.tilt.map { String(format: "%.1f", $0.pitch) } ?? "",
-            meta.tilt.map { String(format: "%.1f", $0.roll) } ?? "",
-            csv(meta.conditions.memo),
-            detection.label, String(format: "%.3f", detection.confidence),
-            // 撮影の判定に使った枠（xywh は 0〜1 正規化・原点左上）
-            box?.label ?? "",
-            box.map { String(format: "%.3f", $0.confidence) } ?? "",
-            box.map { String(format: "%.2f", $0.areaPercent) } ?? "",
-            box.map { String(format: "%.4f %.4f %.4f %.4f",
-                             $0.rect.minX, $0.rect.minY, $0.rect.width, $0.rect.height) } ?? "",
-            fmt(stats?.spot),
-            fmt(stats?.roiMax), fmt(stats?.roiAvg), fmt(stats?.roiMin),
-            px(stats?.roiHotSpotPx?.x), px(stats?.roiHotSpotPx?.y),
-            fmt(stats?.max), fmt(stats?.average), fmt(stats?.min),
-            px(stats?.imageSize?.width), px(stats?.imageSize?.height),
-            roi.map { "\(Int($0.minX)) \(Int($0.minY)) \(Int($0.width)) \(Int($0.height))" } ?? "",
-            files.joined(separator: " ")
-        ].joined(separator: ",") + "\n"
+        func f1(_ v: Double?) -> String { v.map { String(format: "%.1f", $0) } ?? "" }
+
+        // 記録の種類・撮影条件・傾き
+        var cols: [String] = [stamp, meta.trigger, meta.autoConditionMet ? "1" : "0"]
+        let k = meta.conditions
+        cols += [csv(k.distance), csv(k.height), csv(k.angle)]
+        cols += [f1(meta.tilt?.pitch), f1(meta.tilt?.roll), csv(k.memo)]
+
+        // 画像全体の判定
+        cols += [detection.label, String(format: "%.3f", detection.confidence)]
+
+        // 撮影の判定に使った枠（xywh は 0〜1 正規化・原点左上）
+        if let b = box {
+            let r: CGRect = b.rect
+            let xywh = String(format: "%.4f %.4f %.4f %.4f", r.minX, r.minY, r.width, r.height)
+            cols += [b.label, String(format: "%.3f", b.confidence), String(format: "%.2f", b.areaPercent), xywh]
+        } else {
+            cols += ["", "", "", ""]
+        }
+
+        // 温度
+        cols += [fmt(stats?.spot), fmt(stats?.roiMax), fmt(stats?.roiAvg), fmt(stats?.roiMin)]
+        cols += [px(stats?.roiHotSpotPx?.x), px(stats?.roiHotSpotPx?.y)]
+        cols += [fmt(stats?.max), fmt(stats?.average), fmt(stats?.min)]
+        cols += [px(stats?.imageSize?.width), px(stats?.imageSize?.height)]
+        var roiText = ""
+        if let r = roi {
+            roiText = "\(Int(r.minX)) \(Int(r.minY)) \(Int(r.width)) \(Int(r.height))"
+        }
+        cols += [roiText, files.joined(separator: " ")]
+        let line: String = cols.joined(separator: ",") + "\n"
 
         if !FileManager.default.fileExists(atPath: url.path) {
             // Excel で日本語（メモ）が文字化けしないよう BOM 付き UTF-8 にする
