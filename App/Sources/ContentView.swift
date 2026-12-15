@@ -1,7 +1,13 @@
 import SwiftUI
 
+enum ConditionField: Hashable {
+    case distance, height, angle, memo
+}
+
 struct ContentView: View {
     @EnvironmentObject var c: CaptureController
+    @State private var showConditions = true
+    @FocusState private var focusedField: ConditionField?
 
     var body: some View {
         VStack(spacing: 10) {
@@ -55,17 +61,31 @@ struct ContentView: View {
 
             settings
 
-            // 下部ボタン: 撮影中は STOP。停止中の START は画面中央のポップアップで出す
-            if c.isRunning {
-                Button(action: { c.stop() }) {
-                    Text("Stop")
-                        .font(.title2.bold())
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
+            // 下部ボタン: 手動記録（カメラ認識中はいつでも）と、撮影中の STOP。
+            // 停止中の START は画面中央のポップアップで出す
+            if c.cameraLive || c.isRunning {
+                HStack(spacing: 10) {
+                    if c.cameraLive {
+                        Button(action: { focusedField = nil; c.recordManually() }) {
+                            Text("手動記録")
+                                .font(.title3.bold())
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    if c.isRunning {
+                        Button(action: { c.stop() }) {
+                            Text("Stop")
+                                .font(.title2.bold())
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                    }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
-            } else if !c.cameraLive {
+            } else {
                 Text("カメラ待機中…（認識すると START が表示されます）")
                     .font(.subheadline).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
@@ -87,7 +107,7 @@ struct ContentView: View {
             Text(String(format: "撮影条件: confidence ≥ %.2f かつ 面積率 ≥ %.0f%%",
                         c.threshold, c.areaThreshold))
                 .font(.caption).foregroundStyle(.secondary)
-            Button(action: { c.start() }) {
+            Button(action: { focusedField = nil; c.start() }) {
                 Text("START")
                     .font(.largeTitle.bold())
                     .frame(width: 200)
@@ -242,8 +262,60 @@ struct ContentView: View {
                 Text("間隔 \(Int(c.cooldown))秒").frame(width: 90, alignment: .leading)
                 Slider(value: $c.cooldown, in: 1...30, step: 1)
             }
+
+            conditionsPanel
         }
         .font(.subheadline)
+    }
+
+    /// 撮影条件の入力（距離・高さ・角度・メモ）とカメラの傾き。値は記録ごとに CSV に書かれる
+    private var conditionsPanel: some View {
+        DisclosureGroup(isExpanded: $showConditions) {
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    conditionField("距離 m", text: $c.conditions.distance, field: .distance)
+                    conditionField("高さ m", text: $c.conditions.height, field: .height)
+                    conditionField("角度° 0=真横", text: $c.conditions.angle, field: .angle)
+                }
+                TextField("メモ（車種・タイヤ位置・日なた/日陰など）", text: $c.conditions.memo)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($focusedField, equals: .memo)
+                    .submitLabel(.done)
+                HStack {
+                    Text(tiltText).monospacedDigit().foregroundStyle(.secondary)
+                    Spacer()
+                    if focusedField != nil {
+                        Button("入力を閉じる") { focusedField = nil }
+                            .buttonStyle(.bordered)
+                    }
+                }
+                .font(.caption)
+            }
+            .padding(.top, 4)
+        } label: {
+            Text(conditionsSummary).lineLimit(1).monospacedDigit()
+        }
+    }
+
+    private func conditionField(_ title: String, text: Binding<String>, field: ConditionField) -> some View {
+        TextField(title, text: text)
+            .textFieldStyle(.roundedBorder)
+            .keyboardType(.decimalPad)
+            .multilineTextAlignment(.center)
+            .focused($focusedField, equals: field)
+    }
+
+    private var conditionsSummary: String {
+        let k = c.conditions
+        func v(_ s: String, _ unit: String) -> String { s.isEmpty ? "-" : s + unit }
+        var s = "条件 距離\(v(k.distance, "m")) 高さ\(v(k.height, "m")) 角度\(v(k.angle, "°"))"
+        if let t = c.tilt { s += String(format: " 傾き%.0f°", t.pitch) }
+        return s
+    }
+
+    private var tiltText: String {
+        guard let t = c.tilt else { return "傾き: 取得中…" }
+        return String(format: "傾き（自動）上下 %+.1f°（－は下向き） 左右 %+.1f°", t.pitch, t.roll)
     }
 
     private func fitRect(_ image: CGSize, in box: CGSize) -> CGRect {

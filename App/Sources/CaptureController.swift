@@ -38,8 +38,25 @@ final class CaptureController: ObservableObject {
     @Published var sourceKind: SourceKind {
         didSet { UserDefaults.standard.set(sourceKind.rawValue, forKey: "source"); switchSource() }
     }
+    /// 撮影条件（手入力。次に変えるまで保持し、記録ごとに CSV へ書く）
+    @Published var conditions: ShootingConditions {
+        didSet {
+            let d = UserDefaults.standard
+            d.set(conditions.distance, forKey: "cond.distance")
+            d.set(conditions.height, forKey: "cond.height")
+            d.set(conditions.angle, forKey: "cond.angle")
+            d.set(conditions.memo, forKey: "cond.memo")
+            conditionsL.set(conditions)
+        }
+    }
+    /// カメラの傾き（画面表示用）
+    @Published var tilt: CameraTilt?
 
     private let store = CaptureStore()
+    private let motion = MotionTracker()
+    private let conditionsL: Locked<ShootingConditions>
+    /// 手動記録の要求（次のフレームで保存）
+    private let manualRequestL = Locked(false)
     private var detector: TireDetector?
     private var source: FrameSource?
 
@@ -85,6 +102,12 @@ final class CaptureController: ObservableObject {
         thresholdL = Locked(Float(th))
         areaThresholdL = Locked(at)
         cooldownL = Locked(cd)
+        let cond = ShootingConditions(distance: d.string(forKey: "cond.distance") ?? "",
+                                      height: d.string(forKey: "cond.height") ?? "",
+                                      angle: d.string(forKey: "cond.angle") ?? "",
+                                      memo: d.string(forKey: "cond.memo") ?? "")
+        conditions = cond
+        conditionsL = Locked(cond)
 
         do {
             let d = try TireDetector()
@@ -117,6 +140,11 @@ final class CaptureController: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = false
     }
 
+    /// 撮影条件に関係なく、次のフレームを記録する（画像・温度・枠の値）
+    func recordManually() {
+        manualRequestL.set(true)
+    }
+
     private func switchSource() {
         source?.stop()
         let s: FrameSource = sourceKind == .flir ? FlirCameraSource() : PhoneCameraSource()
@@ -140,13 +168,32 @@ final class CaptureController: ObservableObject {
         var saved: CaptureRecord?
         var saveError: String?
         let now = Date()
-        // 撮影条件: confidence 閾値を超える枠のうち最大の枠の面積率 >= 面積率の閾値
-        if runningL.get(), let det,
-           let box = det.shouldCapture(minConfidence: thresholdL.get(), minAreaPercent: areaThresholdL.get()),
-           now.timeIntervalSince(lastShotL.get()) >= max(cooldownL.get(), 1) {
+        let tiltNow = motion.latest
+        let minConf = thresholdL.get()
+
+        // 自動撮影の条件: confidence 閾値を超える枠のうち最大の枠の面積率 >= 面積率の閾値
+        let autoBox = det?.shouldCapture(minConfidence: minConf, minAreaPercent: areaThresholdL.get())
+        let manual = manualRequestL.get()
+        if manual { manualRequestL.set(false) }
+
+        var trigger: String?
+        if manual {
+            trigger = "manual"
+        } else if runningL.get(), autoBox != nil,
+                  now.timeIntervalSince(lastShotL.get()) >= max(cooldownL.get(), 1) {
+            trigger = "auto"
+        }
+
+        if let trigger {
             lastShotL.set(now)
+            let d = det ?? Detection(label: "-", confidence: 0)
+            // 記録する枠: 自動条件を満たす枠 → 閾値超えの最大の枠 → confidence 最大の枠
+            let box = autoBox ?? d.largestBox(minConfidence: minConf)
+                ?? d.boxes.max { $0.confidence < $1.confidence }
+            let meta = CaptureMeta(trigger: trigger, autoConditionMet: autoBox != nil,
+                                   conditions: conditionsL.get(), tilt: tiltNow)
             do {
-                saved = try store.save(frame: frame, detection: det, box: box, at: now)
+                saved = try store.save(frame: frame, detection: d, box: box, meta: meta, at: now)
             } catch {
                 saveError = "保存失敗: \(error.localizedDescription)"
             }
@@ -172,9 +219,11 @@ final class CaptureController: ObservableObject {
             self.thermalPreview = frame.thermalPreview
             self.spotTemp = frame.spotTemp
             self.detection = det
+            self.tilt = tiltNow
             if let saved {
                 self.captureCount += 1
                 self.lastCapture = saved.baseName
+                if saved.manual { self.status = "手動記録しました: \(saved.baseName)" }
             }
             if let saveError { self.status = saveError }
         }

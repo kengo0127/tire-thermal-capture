@@ -38,6 +38,24 @@ struct Detection {
     }
 }
 
+/// 撮影条件（画面で手入力する値。入力した文字のまま CSV に書く）
+struct ShootingConditions {
+    var distance = ""   // カメラ〜タイヤの距離 (m)
+    var height = ""     // 地面〜カメラの高さ (m)
+    var angle = ""      // タイヤに対する水平の角度 (°)。0 = 真横
+    var memo = ""
+}
+
+/// 1 回の記録に付ける情報
+struct CaptureMeta {
+    /// "auto"（自動撮影）または "manual"（手動記録）
+    let trigger: String
+    /// その瞬間に自動撮影の条件を満たしていたか
+    let autoConditionMet: Bool
+    let conditions: ShootingConditions
+    let tilt: CameraTilt?
+}
+
 /// 温度（℃）。画面全体の値と、中心スポット・測定枠（ROI）の値。
 struct ThermalStats {
     // 画面全体
